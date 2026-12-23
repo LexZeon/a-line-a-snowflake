@@ -35,6 +35,9 @@
   #tray canvas { width:64px; height:64px; }
   #note { margin:6px 0 0; color:var(--dim); font-size:14px; line-height:1.8; text-align:center; max-width:34em; text-wrap:pretty; }
   #save { border:0; padding:4px 8px; color:var(--dim); font-size:14px; text-decoration:underline; text-underline-offset:4px; }
+  #note span { display:block; }
+  #thanks { color:var(--ink); font-size:18px; margin:8px 0 4px; }
+  #bentley { font-size:13px; }
   footer { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:6px 20px; color:var(--dim); font-size:14px; }
   footer a { color:inherit; text-underline-offset:4px; }
   select { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:5px 8px; }
@@ -51,7 +54,7 @@
 </form>
 <button id="save" type="button" hidden></button>
 <div id="tray" role="group"></div>
-<p id="note"><span id="same"></span><br><span id="thanks"></span></p>
+<p id="note"><span id="same"></span><span id="thanks"></span><span id="bentley"></span></p>
 <footer>
   <select id="lang" aria-label="Language"></select>
   <a id="source" href="https://github.com/LexZeon/a-line-a-snowflake"></a>
@@ -215,22 +218,22 @@ $('save').onclick = () => canvas.toBlob(blob => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-// 每种语言：名称、标题、首片雪的话、提示、按钮、保存、同句同雪、感谢、源代码、图片说明、重看、雪花列表
+// 每种语言：名称、标题、首片雪的话、提示、按钮、保存、同句同雪、感谢、源代码、图片说明、重看、雪花列表、也谢谢本特利
 const TEXT = Object.fromEntries(Object.entries({
-  'en': ['English', 'A line, a snowflake', 'Happy holidays', 'Write a line and it grows into a snowflake', 'Let it snow', 'Save this one', 'The same line always grows the same snowflake. Change one letter and it is another.', 'Thank you, Claude.', 'Source code', 'Snowflake grown from “{}”', 'See again: {}', 'Fallen snowflakes'],
-  'zh-Hans': ['简体中文', '一句话，一片雪', '节日快乐', '写一句话，它会长成一片雪', '落雪', '存下这一片', '同一句话，永远是同一片雪；差一个字，就是另一片。', '感谢 Claude。', '源代码', '由「{}」长成的雪花', '再看一次：{}', '落下过的雪花'],
-  'zh-Hant': ['繁體中文', '一句話，一片雪', '佳節愉快', '寫一句話，它會長成一片雪', '落雪', '存下這一片', '同一句話，永遠是同一片雪；差一個字，就是另一片。', '感謝 Claude。', '原始碼', '由「{}」長成的雪花', '再看一次：{}', '落下過的雪花'],
-  'ja': ['日本語', 'ひとことの雪', 'よいお年を', 'ひとこと書くと、雪の結晶に育ちます', '降らせる', 'この結晶を保存', '同じ言葉からは、いつも同じ結晶。一文字違えば、別の結晶になります。', 'Claude に感謝を込めて。', 'ソースコード', '「{}」から育った雪の結晶', 'もう一度見る：{}', '降った雪の結晶'],
-  'ko': ['한국어', '한 문장, 한 송이 눈', '따뜻한 연말 보내세요', '한 문장을 쓰면 눈송이로 자라납니다', '눈 내리기', '이 눈송이 저장', '같은 문장은 언제나 같은 눈송이가 됩니다. 한 글자만 달라도 다른 눈송이입니다.', 'Claude에게 감사합니다.', '소스 코드', '“{}”에서 자란 눈송이', '다시 보기: {}', '내린 눈송이'],
-  'es': ['Español', 'Una frase, un copo de nieve', 'Felices fiestas', 'Escribe una frase y crecerá un copo', 'Que nieve', 'Guardar este copo', 'La misma frase siempre da el mismo copo. Cambia una letra y será otro.', 'Gracias, Claude.', 'Código fuente', 'Copo de nieve nacido de «{}»', 'Ver de nuevo: {}', 'Copos caídos'],
-  'fr': ['Français', 'Une phrase, un flocon', 'Joyeuses fêtes', 'Écrivez une phrase, elle devient flocon', 'Qu’il neige', 'Garder ce flocon', 'La même phrase donne toujours le même flocon. Changez une lettre, c’en est un autre.', 'Merci, Claude.', 'Code source', 'Flocon né de « {} »', 'Revoir : {}', 'Flocons tombés'],
-  'de': ['Deutsch', 'Ein Satz, eine Schneeflocke', 'Frohe Festtage', 'Schreib einen Satz, er wird zur Schneeflocke', 'Schneien lassen', 'Diese Flocke speichern', 'Derselbe Satz ergibt immer dieselbe Flocke. Ein Buchstabe anders, und es ist eine andere.', 'Danke, Claude.', 'Quellcode', 'Schneeflocke, gewachsen aus „{}“', 'Noch einmal ansehen: {}', 'Gefallene Schneeflocken'],
-  'pt': ['Português', 'Uma frase, um floco de neve', 'Boas festas', 'Escreva uma frase e ela vira um floco', 'Fazer nevar', 'Guardar este floco', 'A mesma frase dá sempre o mesmo floco. Mude uma letra e será outro.', 'Com gratidão ao Claude.', 'Código-fonte', 'Floco de neve nascido de “{}”', 'Ver de novo: {}', 'Flocos caídos'],
-  'it': ['Italiano', 'Una frase, un fiocco di neve', 'Buone feste', 'Scrivi una frase e diventerà un fiocco', 'Fai nevicare', 'Salva questo fiocco', 'La stessa frase dà sempre lo stesso fiocco. Cambia una lettera e sarà un altro.', 'Grazie, Claude.', 'Codice sorgente', 'Fiocco di neve nato da «{}»', 'Rivedi: {}', 'Fiocchi caduti'],
-  'ru': ['Русский', 'Одна фраза — одна снежинка', 'С праздником', 'Напишите фразу — вырастет снежинка', 'Пусть идёт снег', 'Сохранить снежинку', 'Из одной и той же фразы всегда вырастает одна и та же снежинка. Измените букву — будет другая.', 'Спасибо, Claude.', 'Исходный код', 'Снежинка, выросшая из «{}»', 'Посмотреть снова: {}', 'Выпавшие снежинки'],
-  'ar': ['العربية', 'جملة واحدة، ندفة ثلج', 'أعياد سعيدة', 'اكتب جملة لتنمو منها ندفة ثلج', 'ليتساقط الثلج', 'احفظ هذه الندفة', 'الجملة نفسها تعطي دائمًا الندفة نفسها، وتغيير حرف واحد يعطي ندفة أخرى.', 'شكرًا، Claude.', 'الشيفرة المصدرية', 'ندفة ثلج نمت من «{}»', 'شاهدها مجددًا: {}', 'الندف المتساقطة'],
+  'en': ['English', 'A line, a snowflake', 'Happy holidays', 'Write a line and it grows into a snowflake', 'Let it snow', 'Save this one', 'The same line always grows the same snowflake. Change one letter and it is another.', 'Thank you, Claude.', 'Source code', 'Snowflake grown from “{}”', 'See again: {}', 'Fallen snowflakes', 'Thanks also to Wilson Bentley, who from 1885 photographed more than five thousand snowflakes through a microscope.'],
+  'zh-Hans': ['简体中文', '一句话，一片雪', '节日快乐', '写一句话，它会长成一片雪', '落雪', '存下这一片', '同一句话，永远是同一片雪；差一个字，就是另一片。', '感谢 Claude。', '源代码', '由「{}」长成的雪花', '再看一次：{}', '落下过的雪花', '也谢谢威尔逊·本特利，他从 1885 年起，用显微镜为五千多片雪花拍了照。'],
+  'zh-Hant': ['繁體中文', '一句話，一片雪', '佳節愉快', '寫一句話，它會長成一片雪', '落雪', '存下這一片', '同一句話，永遠是同一片雪；差一個字，就是另一片。', '感謝 Claude。', '原始碼', '由「{}」長成的雪花', '再看一次：{}', '落下過的雪花', '也謝謝威爾遜·本特利，他從 1885 年起，用顯微鏡為五千多片雪花拍了照。'],
+  'ja': ['日本語', 'ひとことの雪', 'よいお年を', 'ひとこと書くと、雪の結晶に育ちます', '降らせる', 'この結晶を保存', '同じ言葉からは、いつも同じ結晶。一文字違えば、別の結晶になります。', 'Claude に感謝を込めて。', 'ソースコード', '「{}」から育った雪の結晶', 'もう一度見る：{}', '降った雪の結晶', '1885年から顕微鏡で五千を超える雪の結晶を撮影した、ウィルソン・ベントレーにも感謝します。'],
+  'ko': ['한국어', '한 문장, 한 송이 눈', '따뜻한 연말 보내세요', '한 문장을 쓰면 눈송이로 자라납니다', '눈 내리기', '이 눈송이 저장', '같은 문장은 언제나 같은 눈송이가 됩니다. 한 글자만 달라도 다른 눈송이입니다.', 'Claude에게 감사합니다.', '소스 코드', '“{}”에서 자란 눈송이', '다시 보기: {}', '내린 눈송이', '1885년부터 현미경으로 5천 송이가 넘는 눈을 촬영한 윌슨 벤틀리에게도 감사합니다.'],
+  'es': ['Español', 'Una frase, un copo de nieve', 'Felices fiestas', 'Escribe una frase y crecerá un copo', 'Que nieve', 'Guardar este copo', 'La misma frase siempre da el mismo copo. Cambia una letra y será otro.', 'Gracias, Claude.', 'Código fuente', 'Copo de nieve nacido de «{}»', 'Ver de nuevo: {}', 'Copos caídos', 'Gracias también a Wilson Bentley, que desde 1885 fotografió más de cinco mil copos de nieve con un microscopio.'],
+  'fr': ['Français', 'Une phrase, un flocon', 'Joyeuses fêtes', 'Écrivez une phrase, elle devient flocon', 'Qu’il neige', 'Garder ce flocon', 'La même phrase donne toujours le même flocon. Changez une lettre, c’en est un autre.', 'Merci, Claude.', 'Code source', 'Flocon né de « {} »', 'Revoir : {}', 'Flocons tombés', 'Merci aussi à Wilson Bentley qui, à partir de 1885, a photographié plus de cinq mille flocons au microscope.'],
+  'de': ['Deutsch', 'Ein Satz, eine Schneeflocke', 'Frohe Festtage', 'Schreib einen Satz, er wird zur Schneeflocke', 'Schneien lassen', 'Diese Flocke speichern', 'Derselbe Satz ergibt immer dieselbe Flocke. Ein Buchstabe anders, und es ist eine andere.', 'Danke, Claude.', 'Quellcode', 'Schneeflocke, gewachsen aus „{}“', 'Noch einmal ansehen: {}', 'Gefallene Schneeflocken', 'Dank auch an Wilson Bentley, der ab 1885 mehr als fünftausend Schneeflocken durch ein Mikroskop fotografierte.'],
+  'pt': ['Português', 'Uma frase, um floco de neve', 'Boas festas', 'Escreva uma frase e ela vira um floco', 'Fazer nevar', 'Guardar este floco', 'A mesma frase dá sempre o mesmo floco. Mude uma letra e será outro.', 'Com gratidão ao Claude.', 'Código-fonte', 'Floco de neve nascido de “{}”', 'Ver de novo: {}', 'Flocos caídos', 'Obrigado também a Wilson Bentley, que a partir de 1885 fotografou mais de cinco mil flocos de neve ao microscópio.'],
+  'it': ['Italiano', 'Una frase, un fiocco di neve', 'Buone feste', 'Scrivi una frase e diventerà un fiocco', 'Fai nevicare', 'Salva questo fiocco', 'La stessa frase dà sempre lo stesso fiocco. Cambia una lettera e sarà un altro.', 'Grazie, Claude.', 'Codice sorgente', 'Fiocco di neve nato da «{}»', 'Rivedi: {}', 'Fiocchi caduti', 'Grazie anche a Wilson Bentley, che dal 1885 fotografò al microscopio più di cinquemila fiocchi di neve.'],
+  'ru': ['Русский', 'Одна фраза — одна снежинка', 'С праздником', 'Напишите фразу — вырастет снежинка', 'Пусть идёт снег', 'Сохранить снежинку', 'Из одной и той же фразы всегда вырастает одна и та же снежинка. Измените букву — будет другая.', 'Спасибо, Claude.', 'Исходный код', 'Снежинка, выросшая из «{}»', 'Посмотреть снова: {}', 'Выпавшие снежинки', 'Спасибо и Уилсону Бентли, который с 1885 года сфотографировал под микроскопом более пяти тысяч снежинок.'],
+  'ar': ['العربية', 'جملة واحدة، ندفة ثلج', 'أعياد سعيدة', 'اكتب جملة لتنمو منها ندفة ثلج', 'ليتساقط الثلج', 'احفظ هذه الندفة', 'الجملة نفسها تعطي دائمًا الندفة نفسها، وتغيير حرف واحد يعطي ندفة أخرى.', 'شكرًا، Claude.', 'الشيفرة المصدرية', 'ندفة ثلج نمت من «{}»', 'شاهدها مجددًا: {}', 'الندف المتساقطة', 'والشكر أيضًا لويلسون بنتلي الذي صوّر منذ عام 1885 أكثر من خمسة آلاف ندفة ثلج عبر المجهر.'],
 }).map(([code, v]) => [code, Object.fromEntries(
-  ['name', 'title', 'first', 'prompt', 'go', 'save', 'same', 'thanks', 'source', 'alt', 'again', 'tray'].map((k, i) => [k, v[i]]))]));
+  ['name', 'title', 'first', 'prompt', 'go', 'save', 'same', 'thanks', 'source', 'alt', 'again', 'tray', 'bentley'].map((k, i) => [k, v[i]]))]));
 
 function match(tag) {
   const p = String(tag).toLowerCase().split(/[-_]/);
@@ -257,7 +260,7 @@ function speak(code) {
   document.documentElement.lang = code;
   document.documentElement.dir = code === 'ar' ? 'rtl' : 'ltr';
   document.title = T.title;
-  for (const k of ['go', 'save', 'same', 'thanks', 'source']) $(k).textContent = T[k];
+  for (const k of ['go', 'save', 'same', 'thanks', 'bentley', 'source']) $(k).textContent = T[k];
   $('words').placeholder = T.prompt;
   $('words').setAttribute('aria-label', T.prompt);
   $('tray').setAttribute('aria-label', T.tray);

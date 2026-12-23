@@ -24,4 +24,6 @@ The growth rule follows C. A. Reiter, "A local cellular model for snow crystal g
 
 感谢 Claude。 · Thank you, Claude.
 
+也谢谢威尔逊·本特利，他从 1885 年起，用显微镜为五千多片雪花拍了照。 · Thanks also to Wilson Bentley, who from 1885 photographed more than five thousand snowflakes through a microscope.
+
 [MIT](LICENSE)
