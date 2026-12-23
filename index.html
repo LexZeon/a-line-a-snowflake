@@ -34,7 +34,8 @@
   #tray button:hover { border-color:var(--line); }
   #tray canvas { width:64px; height:64px; }
   #note { margin:6px 0 0; color:var(--dim); font-size:14px; line-height:1.8; text-align:center; max-width:34em; text-wrap:pretty; }
-  #save { border:0; padding:4px 8px; color:var(--dim); font-size:14px; text-decoration:underline; text-underline-offset:4px; }
+  #actions { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 20px; }
+  #actions button { border:0; padding:4px 8px; color:var(--dim); font-size:14px; text-decoration:underline; text-underline-offset:4px; }
   #note span { display:block; }
   #thanks { color:var(--ink); font-size:18px; margin:8px 0 4px; }
   #bentley { font-size:13px; }
@@ -52,9 +53,9 @@
   <input id="words" maxlength="80" dir="auto" autocomplete="off">
   <button id="go"></button>
 </form>
-<button id="save" type="button" hidden></button>
+<div id="actions"><button id="sound" type="button"></button><button id="save" type="button" hidden></button></div>
 <div id="tray" role="group"></div>
-<p id="note"><span id="same"></span><span id="thanks"></span><span id="bentley"></span></p>
+<p id="note"><span id="same"></span><span id="tune"></span><span id="thanks"></span><span id="bentley"></span></p>
 <footer>
   <select id="lang" aria-label="Language"></select>
   <a id="source" href="https://github.com/LexZeon/a-line-a-snowflake"></a>
@@ -181,20 +182,126 @@ const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const kept = new Set();
 let token = 0;
 
-function grow(text) {
-  const mine = ++token, f = new Flake(text), start = performance.now();
+// 雪花的曲子：音符都来自生长过程，不另外作曲。
+// 冰每向外长一圈，就沿六分之一圈数一数有几根枝；枝数变了，就响一声。
+class Song {
+  constructor(f) {
+    const wet = (f.beta - 0.32) / 0.3;
+    this.root = 57 + Math.floor(wet * 7);                       // 水汽决定调高
+    this.scale = wet < 0.5 ? [0, 3, 5, 7, 10] : [0, 2, 4, 7, 9]; // 与调式
+    this.at = 7; this.arms = 0; this.steps = 0; this.rest = 0; this.layer = -1; this.changed = false;
+  }
+  pitch(n) { return this.root + 12 * Math.floor(n / 5) + this.scale[n % 5]; }
+  ring(f) {
+    const r = f.radius, d = Math.round(r * 0.7), out = [];
+    let arms = 0, last = 0;
+    for (let k = 0; k < d; k++) {
+      const now = f.ice[(k + C) * W + d - k + C];
+      if (now && !last) arms++;
+      last = now;
+    }
+    if (arms !== this.arms) this.changed = true;
+    this.arms = arms;
+    const layer = Math.min(6, Math.floor(r / (R * 0.86) * 7));
+    if (layer !== this.layer) {                                  // 飘进另一层云：一个低音
+      this.layer = layer;
+      const damp = (Math.log10(f.layers[layer]) + 4) / 2.1;
+      out.push({ midi: this.pitch(layer ? Math.floor(damp * 4.99) : 0) - 12, gain: 0.3, long: 3.5, pan: 0 });
+    }
+    if (r % 3 === 0) {
+      this.rest++;
+      const pace = f.steps - this.steps; this.steps = f.steps;   // 这一圈长得多快，决定音高
+      if (this.changed || this.rest >= 3) {
+        const x = (arms + Math.round(2 * Math.log2(pace + 1))) % 18, aim = 4 + (x < 9 ? x : 18 - x);
+        this.at += Math.max(-3, Math.min(3, aim - this.at));      // 每次只迈小步，才像旋律
+        out.push({ midi: this.pitch(this.at), gain: this.changed ? 0.22 : 0.1, long: 1.6, pan: Math.cos(r * Math.PI / 6) * 0.6 });
+        this.changed = false; this.rest = 0;
+      }
+    }
+    if (f.done) for (const n of [0, 3, 5, 10])                   // 长成了
+      out.push({ midi: this.pitch(n), gain: 0.16, long: 4, pan: 0 });
+    return out;
+  }
+}
+
+function makeRoom(ac) {
+  const input = ac.createGain(), wet = ac.createGain(), echo = ac.createConvolver(), limit = ac.createDynamicsCompressor();
+  const rnd = randomFrom('snow'), len = Math.floor(ac.sampleRate * 2.2), buf = ac.createBuffer(2, len, ac.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < len; i++) d[i] = (rnd() * 2 - 1) * (1 - i / len) ** 3;
+  }
+  echo.buffer = buf; wet.gain.value = 0.35;
+  input.connect(limit); input.connect(echo).connect(wet).connect(limit); limit.connect(ac.destination);
+  return input;
+}
+function chime(ac, to, note, at) {
+  const f = 440 * 2 ** ((note.midi - 69) / 12), pan = ac.createStereoPanner();
+  pan.pan.value = note.pan; pan.connect(to);
+  for (const [ratio, level, life] of [[1, 1, 1], [2, 0.22, 0.6], [5.4, 0.07, 0.12]]) {   // 八音盒簧片的泛音
+    const o = ac.createOscillator(), g = ac.createGain(), end = at + note.long * life;
+    o.frequency.value = f * ratio;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(note.gain * level, at + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, end);
+    o.connect(g).connect(pan); o.start(at); o.stop(end + 0.02);
+  }
+}
+
+const SECONDS = 11, BEAT = SECONDS / (R * 0.86);   // 长一圈用的时间
+let ac = null, room = null, voice = null, muted = false, quietTimer = 0;
+try { muted = localStorage.getItem('snowflake-muted') === '1'; } catch {}
+function label() { $('sound').textContent = voice ? T.mute : T.hear; }
+function hush() {
+  clearTimeout(quietTimer);
+  if (voice) { voice.gain.setTargetAtTime(0, ac.currentTime, 0.03); const v = voice; setTimeout(() => v.disconnect(), 300); }
+  voice = null; label();
+}
+function openVoice() {
+  const Audio = window.AudioContext || window.webkitAudioContext;
+  if (!Audio) return;
+  if (!ac) { ac = new Audio(); room = makeRoom(ac); }
+  ac.resume();
+  voice = ac.createGain(); voice.connect(room); label();
+}
+
+// loud：由点击或回车引起时才出声，刚打开页面时保持安静
+function grow(text, loud) {
+  const mine = ++token, f = new Flake(text), song = new Song(f);
+  hush();
+  if (loud && !muted) openVoice();
+  let from = voice ? ac.currentTime + 0.15 : 0, elapsed = 0, before = performance.now();
   $('caption').textContent = text;
   $('save').hidden = true;
   canvas.setAttribute('aria-label', T.alt.replace('{}', () => text));
   render(f);
   (function frame() {
     if (mine !== token) return;
-    const t0 = performance.now(), target = still ? R : (t0 - start) / 11000 * R * 0.86;
-    while (!f.done && f.radius <= target && performance.now() - t0 < 14) f.step();
+    const t0 = performance.now();
+    elapsed += Math.min(100, t0 - before) / 1000; before = t0;
+    const target = still ? R : elapsed / BEAT;
+    while (!f.done && f.radius <= target && performance.now() - t0 < 14) {
+      const r = f.radius;
+      f.step();
+      if (f.radius === r) continue;
+      const notes = song.ring(f);
+      if (!voice) continue;
+      const late = ac.currentTime + 0.02 - (from + f.radius * BEAT);
+      if (late > 0) from += late;                  // 设备慢或切走过页面：曲子等一等，不挤在一起
+      for (const n of notes) chime(ac, voice, n, from + f.radius * BEAT);
+    }
     if (!still || f.done) render(f);
-    if (f.done) { keep(text); $('save').hidden = false; } else requestAnimationFrame(frame);
+    if (f.done) {
+      keep(text); $('save').hidden = false;
+      if (voice) quietTimer = setTimeout(() => { if (mine === token) { voice = null; label(); } }, (from + f.radius * BEAT - ac.currentTime + 4.2) * 1000);
+    } else requestAnimationFrame(frame);
   })();
 }
+$('sound').onclick = () => {
+  muted = !!voice;
+  try { localStorage.setItem('snowflake-muted', muted ? '1' : '0'); } catch {}
+  if (muted) hush(); else grow($('caption').textContent, true);
+};
 
 function keep(text) {
   if (kept.has(text)) return;
@@ -203,14 +310,14 @@ function keep(text) {
   b.type = 'button'; b.title = text; b.setAttribute('aria-label', T.again.replace('{}', () => text));
   c.width = c.height = 128;
   const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(canvas, 0, 0, 128, 128);
-  b.append(c); b.onclick = () => grow(text);
+  b.append(c); b.onclick = () => grow(text, true);
   $('tray').append(b);
 }
 
 $('form').onsubmit = e => {
   e.preventDefault();
   const text = $('words').value.trim();
-  if (text) { grow(text); $('words').value = ''; }
+  if (text) { grow(text, true); $('words').value = ''; }
 };
 $('save').onclick = () => canvas.toBlob(blob => {
   const a = document.createElement('a'), url = URL.createObjectURL(blob);
@@ -218,22 +325,22 @@ $('save').onclick = () => canvas.toBlob(blob => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-// 每种语言：名称、标题、首片雪的话、提示、按钮、保存、同句同雪、感谢、源代码、图片说明、重看、雪花列表、也谢谢本特利
+// 每种语言：名称、标题、首片雪的话、提示、按钮、保存、同句同雪、感谢、源代码、图片说明、重看、雪花列表、也谢谢本特利、听、静音、曲子的说明
 const TEXT = Object.fromEntries(Object.entries({
-  'en': ['English', 'A line, a snowflake', 'Happy holidays', 'Write a line and it grows into a snowflake', 'Let it snow', 'Save this one', 'The same line always grows the same snowflake. Change one letter and it is another.', 'Thank you, Claude.', 'Source code', 'Snowflake grown from “{}”', 'See again: {}', 'Fallen snowflakes', 'Thanks also to Wilson Bentley, who from 1885 photographed more than five thousand snowflakes through a microscope.'],
-  'zh-Hans': ['简体中文', '一句话，一片雪', '节日快乐', '写一句话，它会长成一片雪', '落雪', '存下这一片', '同一句话，永远是同一片雪；差一个字，就是另一片。', '感谢 Claude。', '源代码', '由「{}」长成的雪花', '再看一次：{}', '落下过的雪花', '也谢谢威尔逊·本特利，他从 1885 年起，用显微镜为五千多片雪花拍了照。'],
-  'zh-Hant': ['繁體中文', '一句話，一片雪', '佳節愉快', '寫一句話，它會長成一片雪', '落雪', '存下這一片', '同一句話，永遠是同一片雪；差一個字，就是另一片。', '感謝 Claude。', '原始碼', '由「{}」長成的雪花', '再看一次：{}', '落下過的雪花', '也謝謝威爾遜·本特利，他從 1885 年起，用顯微鏡為五千多片雪花拍了照。'],
-  'ja': ['日本語', 'ひとことの雪', 'よいお年を', 'ひとこと書くと、雪の結晶に育ちます', '降らせる', 'この結晶を保存', '同じ言葉からは、いつも同じ結晶。一文字違えば、別の結晶になります。', 'Claude に感謝を込めて。', 'ソースコード', '「{}」から育った雪の結晶', 'もう一度見る：{}', '降った雪の結晶', '1885年から顕微鏡で五千を超える雪の結晶を撮影した、ウィルソン・ベントレーにも感謝します。'],
-  'ko': ['한국어', '한 문장, 한 송이 눈', '따뜻한 연말 보내세요', '한 문장을 쓰면 눈송이로 자라납니다', '눈 내리기', '이 눈송이 저장', '같은 문장은 언제나 같은 눈송이가 됩니다. 한 글자만 달라도 다른 눈송이입니다.', 'Claude에게 감사합니다.', '소스 코드', '“{}”에서 자란 눈송이', '다시 보기: {}', '내린 눈송이', '1885년부터 현미경으로 5천 송이가 넘는 눈을 촬영한 윌슨 벤틀리에게도 감사합니다.'],
-  'es': ['Español', 'Una frase, un copo de nieve', 'Felices fiestas', 'Escribe una frase y crecerá un copo', 'Que nieve', 'Guardar este copo', 'La misma frase siempre da el mismo copo. Cambia una letra y será otro.', 'Gracias, Claude.', 'Código fuente', 'Copo de nieve nacido de «{}»', 'Ver de nuevo: {}', 'Copos caídos', 'Gracias también a Wilson Bentley, que desde 1885 fotografió más de cinco mil copos de nieve con un microscopio.'],
-  'fr': ['Français', 'Une phrase, un flocon', 'Joyeuses fêtes', 'Écrivez une phrase, elle devient flocon', 'Qu’il neige', 'Garder ce flocon', 'La même phrase donne toujours le même flocon. Changez une lettre, c’en est un autre.', 'Merci, Claude.', 'Code source', 'Flocon né de « {} »', 'Revoir : {}', 'Flocons tombés', 'Merci aussi à Wilson Bentley qui, à partir de 1885, a photographié plus de cinq mille flocons au microscope.'],
-  'de': ['Deutsch', 'Ein Satz, eine Schneeflocke', 'Frohe Festtage', 'Schreib einen Satz, er wird zur Schneeflocke', 'Schneien lassen', 'Diese Flocke speichern', 'Derselbe Satz ergibt immer dieselbe Flocke. Ein Buchstabe anders, und es ist eine andere.', 'Danke, Claude.', 'Quellcode', 'Schneeflocke, gewachsen aus „{}“', 'Noch einmal ansehen: {}', 'Gefallene Schneeflocken', 'Dank auch an Wilson Bentley, der ab 1885 mehr als fünftausend Schneeflocken durch ein Mikroskop fotografierte.'],
-  'pt': ['Português', 'Uma frase, um floco de neve', 'Boas festas', 'Escreva uma frase e ela vira um floco', 'Fazer nevar', 'Guardar este floco', 'A mesma frase dá sempre o mesmo floco. Mude uma letra e será outro.', 'Com gratidão ao Claude.', 'Código-fonte', 'Floco de neve nascido de “{}”', 'Ver de novo: {}', 'Flocos caídos', 'Obrigado também a Wilson Bentley, que a partir de 1885 fotografou mais de cinco mil flocos de neve ao microscópio.'],
-  'it': ['Italiano', 'Una frase, un fiocco di neve', 'Buone feste', 'Scrivi una frase e diventerà un fiocco', 'Fai nevicare', 'Salva questo fiocco', 'La stessa frase dà sempre lo stesso fiocco. Cambia una lettera e sarà un altro.', 'Grazie, Claude.', 'Codice sorgente', 'Fiocco di neve nato da «{}»', 'Rivedi: {}', 'Fiocchi caduti', 'Grazie anche a Wilson Bentley, che dal 1885 fotografò al microscopio più di cinquemila fiocchi di neve.'],
-  'ru': ['Русский', 'Одна фраза — одна снежинка', 'С праздником', 'Напишите фразу — вырастет снежинка', 'Пусть идёт снег', 'Сохранить снежинку', 'Из одной и той же фразы всегда вырастает одна и та же снежинка. Измените букву — будет другая.', 'Спасибо, Claude.', 'Исходный код', 'Снежинка, выросшая из «{}»', 'Посмотреть снова: {}', 'Выпавшие снежинки', 'Спасибо и Уилсону Бентли, который с 1885 года сфотографировал под микроскопом более пяти тысяч снежинок.'],
-  'ar': ['العربية', 'جملة واحدة، ندفة ثلج', 'أعياد سعيدة', 'اكتب جملة لتنمو منها ندفة ثلج', 'ليتساقط الثلج', 'احفظ هذه الندفة', 'الجملة نفسها تعطي دائمًا الندفة نفسها، وتغيير حرف واحد يعطي ندفة أخرى.', 'شكرًا، Claude.', 'الشيفرة المصدرية', 'ندفة ثلج نمت من «{}»', 'شاهدها مجددًا: {}', 'الندف المتساقطة', 'والشكر أيضًا لويلسون بنتلي الذي صوّر منذ عام 1885 أكثر من خمسة آلاف ندفة ثلج عبر المجهر.'],
+  'en': ['English', 'A line, a snowflake', 'Happy holidays', 'Write a line and it grows into a snowflake', 'Let it snow', 'Save this one', 'The same line always grows the same snowflake. Change one letter and it is another.', 'Thank you, Claude.', 'Source code', 'Snowflake grown from “{}”', 'See again: {}', 'Fallen snowflakes', 'Thanks also to Wilson Bentley, who from 1885 photographed more than five thousand snowflakes through a microscope.', 'Hear this one', 'Mute', 'Each flake also has a tune: a soft chime when it branches. The same line always plays the same one.'],
+  'zh-Hans': ['简体中文', '一句话，一片雪', '节日快乐', '写一句话，它会长成一片雪', '落雪', '存下这一片', '同一句话，永远是同一片雪；差一个字，就是另一片。', '感谢 Claude。', '源代码', '由「{}」长成的雪花', '再看一次：{}', '落下过的雪花', '也谢谢威尔逊·本特利，他从 1885 年起，用显微镜为五千多片雪花拍了照。', '听这一片', '静音', '每片雪也有自己的曲子：分叉时，会轻轻响一声。同一句话，永远是同一首。'],
+  'zh-Hant': ['繁體中文', '一句話，一片雪', '佳節愉快', '寫一句話，它會長成一片雪', '落雪', '存下這一片', '同一句話，永遠是同一片雪；差一個字，就是另一片。', '感謝 Claude。', '原始碼', '由「{}」長成的雪花', '再看一次：{}', '落下過的雪花', '也謝謝威爾遜·本特利，他從 1885 年起，用顯微鏡為五千多片雪花拍了照。', '聽這一片', '靜音', '每片雪也有自己的曲子：分叉時，會輕輕響一聲。同一句話，永遠是同一首。'],
+  'ja': ['日本語', 'ひとことの雪', 'よいお年を', 'ひとこと書くと、雪の結晶に育ちます', '降らせる', 'この結晶を保存', '同じ言葉からは、いつも同じ結晶。一文字違えば、別の結晶になります。', 'Claude に感謝を込めて。', 'ソースコード', '「{}」から育った雪の結晶', 'もう一度見る：{}', '降った雪の結晶', '1885年から顕微鏡で五千を超える雪の結晶を撮影した、ウィルソン・ベントレーにも感謝します。', 'この結晶を聴く', '消音', '結晶にはそれぞれの曲があり、枝分かれするたびに小さく鳴ります。同じ言葉なら、いつも同じ曲です。'],
+  'ko': ['한국어', '한 문장, 한 송이 눈', '따뜻한 연말 보내세요', '한 문장을 쓰면 눈송이로 자라납니다', '눈 내리기', '이 눈송이 저장', '같은 문장은 언제나 같은 눈송이가 됩니다. 한 글자만 달라도 다른 눈송이입니다.', 'Claude에게 감사합니다.', '소스 코드', '“{}”에서 자란 눈송이', '다시 보기: {}', '내린 눈송이', '1885년부터 현미경으로 5천 송이가 넘는 눈을 촬영한 윌슨 벤틀리에게도 감사합니다.', '이 눈송이 듣기', '음소거', '눈송이마다 자기만의 곡이 있어, 가지가 갈라질 때 작게 울립니다. 같은 문장은 언제나 같은 곡입니다.'],
+  'es': ['Español', 'Una frase, un copo de nieve', 'Felices fiestas', 'Escribe una frase y crecerá un copo', 'Que nieve', 'Guardar este copo', 'La misma frase siempre da el mismo copo. Cambia una letra y será otro.', 'Gracias, Claude.', 'Código fuente', 'Copo de nieve nacido de «{}»', 'Ver de nuevo: {}', 'Copos caídos', 'Gracias también a Wilson Bentley, que desde 1885 fotografió más de cinco mil copos de nieve con un microscopio.', 'Escuchar este copo', 'Silenciar', 'Cada copo tiene también su melodía: suena bajito cuando se ramifica. La misma frase siempre da la misma.'],
+  'fr': ['Français', 'Une phrase, un flocon', 'Joyeuses fêtes', 'Écrivez une phrase, elle devient flocon', 'Qu’il neige', 'Garder ce flocon', 'La même phrase donne toujours le même flocon. Changez une lettre, c’en est un autre.', 'Merci, Claude.', 'Code source', 'Flocon né de « {} »', 'Revoir : {}', 'Flocons tombés', 'Merci aussi à Wilson Bentley qui, à partir de 1885, a photographié plus de cinq mille flocons au microscope.', 'Écouter ce flocon', 'Couper le son', 'Chaque flocon a aussi sa mélodie : il tinte doucement quand il se ramifie. La même phrase donne toujours la même.'],
+  'de': ['Deutsch', 'Ein Satz, eine Schneeflocke', 'Frohe Festtage', 'Schreib einen Satz, er wird zur Schneeflocke', 'Schneien lassen', 'Diese Flocke speichern', 'Derselbe Satz ergibt immer dieselbe Flocke. Ein Buchstabe anders, und es ist eine andere.', 'Danke, Claude.', 'Quellcode', 'Schneeflocke, gewachsen aus „{}“', 'Noch einmal ansehen: {}', 'Gefallene Schneeflocken', 'Dank auch an Wilson Bentley, der ab 1885 mehr als fünftausend Schneeflocken durch ein Mikroskop fotografierte.', 'Diese Flocke anhören', 'Stumm', 'Jede Flocke hat auch ihre Melodie: Wenn sie sich verzweigt, klingt es leise. Derselbe Satz ergibt immer dieselbe.'],
+  'pt': ['Português', 'Uma frase, um floco de neve', 'Boas festas', 'Escreva uma frase e ela vira um floco', 'Fazer nevar', 'Guardar este floco', 'A mesma frase dá sempre o mesmo floco. Mude uma letra e será outro.', 'Com gratidão ao Claude.', 'Código-fonte', 'Floco de neve nascido de “{}”', 'Ver de novo: {}', 'Flocos caídos', 'Obrigado também a Wilson Bentley, que a partir de 1885 fotografou mais de cinco mil flocos de neve ao microscópio.', 'Ouvir este floco', 'Silenciar', 'Cada floco tem também a sua melodia: soa baixinho quando se ramifica. A mesma frase dá sempre a mesma.'],
+  'it': ['Italiano', 'Una frase, un fiocco di neve', 'Buone feste', 'Scrivi una frase e diventerà un fiocco', 'Fai nevicare', 'Salva questo fiocco', 'La stessa frase dà sempre lo stesso fiocco. Cambia una lettera e sarà un altro.', 'Grazie, Claude.', 'Codice sorgente', 'Fiocco di neve nato da «{}»', 'Rivedi: {}', 'Fiocchi caduti', 'Grazie anche a Wilson Bentley, che dal 1885 fotografò al microscopio più di cinquemila fiocchi di neve.', 'Ascolta questo fiocco', 'Silenzia', 'Ogni fiocco ha anche la sua melodia: tintinna piano quando si ramifica. La stessa frase dà sempre la stessa.'],
+  'ru': ['Русский', 'Одна фраза — одна снежинка', 'С праздником', 'Напишите фразу — вырастет снежинка', 'Пусть идёт снег', 'Сохранить снежинку', 'Из одной и той же фразы всегда вырастает одна и та же снежинка. Измените букву — будет другая.', 'Спасибо, Claude.', 'Исходный код', 'Снежинка, выросшая из «{}»', 'Посмотреть снова: {}', 'Выпавшие снежинки', 'Спасибо и Уилсону Бентли, который с 1885 года сфотографировал под микроскопом более пяти тысяч снежинок.', 'Послушать снежинку', 'Без звука', 'У каждой снежинки есть и своя мелодия: она тихо звенит, когда ветвится. Одна и та же фраза всегда звучит одинаково.'],
+  'ar': ['العربية', 'جملة واحدة، ندفة ثلج', 'أعياد سعيدة', 'اكتب جملة لتنمو منها ندفة ثلج', 'ليتساقط الثلج', 'احفظ هذه الندفة', 'الجملة نفسها تعطي دائمًا الندفة نفسها، وتغيير حرف واحد يعطي ندفة أخرى.', 'شكرًا، Claude.', 'الشيفرة المصدرية', 'ندفة ثلج نمت من «{}»', 'شاهدها مجددًا: {}', 'الندف المتساقطة', 'والشكر أيضًا لويلسون بنتلي الذي صوّر منذ عام 1885 أكثر من خمسة آلاف ندفة ثلج عبر المجهر.', 'استمع إلى هذه الندفة', 'كتم الصوت', 'لكل ندفة لحنها أيضًا: ترن بهدوء كلما تفرعت. الجملة نفسها تعطي دائمًا اللحن نفسه.'],
 }).map(([code, v]) => [code, Object.fromEntries(
-  ['name', 'title', 'first', 'prompt', 'go', 'save', 'same', 'thanks', 'source', 'alt', 'again', 'tray', 'bentley'].map((k, i) => [k, v[i]]))]));
+  ['name', 'title', 'first', 'prompt', 'go', 'save', 'same', 'thanks', 'source', 'alt', 'again', 'tray', 'bentley', 'hear', 'mute', 'tune'].map((k, i) => [k, v[i]]))]));
 
 function match(tag) {
   const p = String(tag).toLowerCase().split(/[-_]/);
@@ -260,7 +367,8 @@ function speak(code) {
   document.documentElement.lang = code;
   document.documentElement.dir = code === 'ar' ? 'rtl' : 'ltr';
   document.title = T.title;
-  for (const k of ['go', 'save', 'same', 'thanks', 'bentley', 'source']) $(k).textContent = T[k];
+  for (const k of ['go', 'save', 'same', 'tune', 'thanks', 'bentley', 'source']) $(k).textContent = T[k];
+  label();
   $('words').placeholder = T.prompt;
   $('words').setAttribute('aria-label', T.prompt);
   $('tray').setAttribute('aria-label', T.tray);
